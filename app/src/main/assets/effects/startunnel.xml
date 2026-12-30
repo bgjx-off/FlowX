@@ -1,0 +1,133 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<effect id="com.alightcreative.effects.star_tunnel_camera"
+        name="Star Tunnel "
+        desc="Star tunnel with camera pose (XYZ + Rot XYZ) and auto motion-blur based on speed"
+        category="generate"
+        tags="star,tunnel,space,procedural,particles"
+        thumb="thumb/startunnel.png">
+
+  <params>
+    <texture id="inputImg" srcType="content" />
+
+    <section text="Camera Pose" />
+    <spinner id="camX" default="0.0" min="-5.0" max="500.0" step="0.001" label="Pos X" />
+    <spinner id="camY" default="0.0" min="-5.0" max="500.0" step="0.001" label="Pos Y" />
+    <spinner id="camZ" default="0.0" min="-50.0" max="500.0" step="0.01" label="Pos Z" />
+    <spinner id="rotXDeg" default="0.0" min="-180.0" max="1000.0" step="0.1" label="Rot X (deg)" />
+    <spinner id="rotYDeg" default="0.0" min="-180.0" max="1000.0" step="0.1" label="Rot Y (deg)" />
+    <spinner id="rotZDeg" default="0.0" min="-180.0" max="1000.0" step="0.1" label="Rot Z (deg)" />
+
+    <section text="Motion" />
+    <spinner id="zSpeed" default="1.0" min="-10.0" max="10.0" step="0.01" label="Forward Speed" />
+    <switch id="autoBlur" default="true" label="Auto Motion Blur" />
+    <spinner id="blurFactor" default="0.25" min="0.0" max="2.0" step="0.01" label="Blur Factor" />
+    <spinner id="manualTrail" default="0.008" min="0.0" max="0.1" step="0.0005" label="Manual Trail (if Auto off)" />
+
+    <section text="Look" />
+    <spinner id="brightness" default="2.5" min="0.0" max="6.0" step="0.01" label="Brightness" />
+    <spinner id="particleSize" default="0.015" min="0.001" max="0.06" step="0.001" label="Particle Size" />
+    <spinner id="particleCount" default="1" min="1" max="3" step="1" label="Pass Count" type="integer" />
+
+    <section text="Output" />
+    <spinner id="alpha" default="1.0" min="0.0" max="1.0" step="0.01" label="Alpha" type="percent" />
+  </params>
+
+  <shader type="fragment" precision="high"><![CDATA[
+    // Star Tunnel - camera pose + auto motion blur (based on @P_Malin)
+    // AM official style: fixed loops, only builtins
+
+    float Random(float x){
+      return fract(sin(x * 123.456) * 23.4567 + sin(x * 345.678) * 45.6789 + sin(x * 456.789) * 56.789);
+    }
+
+    vec3 RotateX(vec3 v, float a){ float s=sin(a), c=cos(a); return vec3(v.x, c*v.y + s*v.z, -s*v.y + c*v.z); }
+    vec3 RotateY(vec3 v, float a){ float s=sin(a), c=cos(a); return vec3(c*v.x + s*v.z, v.y, -s*v.x + c*v.z); }
+    vec3 RotateZ(vec3 v, float a){ float s=sin(a), c=cos(a); return vec3(c*v.x + s*v.y, -s*v.x + c*v.y, v.z); }
+
+    // Tunables (kept as constants for stability)
+    const float fSteps = 121.0;
+    const float fMinDist = 0.8;
+    const float fMaxDist = 5.0;
+    const float fRepeatMin = 1.0;
+    const float fRepeatMax = 2.0;
+    const float fDepthFade = 0.8;
+
+    vec3 GetParticlePos(vec3 vRayDir, float fZPos, float fSeed){
+      float fAngle = atan(vRayDir.x, vRayDir.y);
+      float fAngleFraction = fract(fAngle / (6.28318530718));
+      float fSegment = floor(fAngleFraction * fSteps + fSeed) + 0.5 - fSeed;
+      float fParticleAngle = fSegment / fSteps * (6.28318530718);
+      float fSegmentPos = fSegment / fSteps;
+      float fRadius = fMinDist + Random(fSegmentPos + fSeed) * (fMaxDist - fMinDist);
+      float tunnelZ = vRayDir.z / length(vRayDir.xy / fRadius);
+      tunnelZ += fZPos;
+      float fRepeat = fRepeatMin + Random(fSegmentPos + 0.1 + fSeed) * (fRepeatMax - fRepeatMin);
+      float fParticleZ = (ceil(tunnelZ / fRepeat) - 0.5) * fRepeat - fZPos;
+      return vec3( sin(fParticleAngle) * fRadius, cos(fParticleAngle) * fRadius, fParticleZ );
+    }
+
+    vec3 GetParticleColour(vec3 vParticlePos, float fParticleSize, vec3 vRayDir, float particleLength, float brightness){
+      vec2 vNormDir = normalize(vRayDir.xy);
+      float d1 = dot(vParticlePos.xy, vNormDir.xy) / max(length(vRayDir.xy), 1e-5);
+      vec3 vClosest2d = vRayDir * d1;
+      vec3 vClampedPos = vParticlePos;
+      vClampedPos.z = clamp(vClosest2d.z, vParticlePos.z - particleLength, vParticlePos.z + particleLength);
+      float d = dot(vClampedPos, vRayDir);
+      vec3 vClosestPos = vRayDir * d;
+      vec3 vDeltaPos = vClampedPos - vClosestPos;
+      float fClosestDist = length(vDeltaPos) / max(fParticleSize, 1e-5);
+      float fShade = clamp(1.0 - fClosestDist, 0.0, 1.0);
+      fShade = fShade * exp2(-d * fDepthFade) * brightness;
+      return vec3(fShade);
+    }
+
+    vec3 Starfield(vec3 vRayDir, float fZPos, float fSeed, float fParticleSize, float particleLength, float brightness){
+      vec3 vParticlePos = GetParticlePos(vRayDir, fZPos, fSeed);
+      return GetParticleColour(vParticlePos, fParticleSize, vRayDir, particleLength, brightness);
+    }
+
+    void main(){
+      // Screen ray
+      vec2 vScreenUV = acScreenNorm;
+      vec2 vScreenPos = vScreenUV * 2.0 - 1.0;
+      vScreenPos.x *= acScreenSize.x / max(acScreenSize.y, 1.0);
+      // Camera XY offsets: shift screen pos (parallax-like)
+      vScreenPos += vec2(camX, camY) * 0.2;
+
+      vec3 vRayDir = normalize(vec3(vScreenPos, 1.0));
+
+      // Apply rotations
+      float rx = radians(rotXDeg);
+      float ry = radians(rotYDeg);
+      float rz = radians(rotZDeg);
+      vRayDir = RotateX(vRayDir, rx);
+      vRayDir = RotateY(vRayDir, ry);
+      vRayDir = RotateZ(vRayDir, rz);
+
+      // Forward motion controlled by zSpeed and camZ offset
+      float t = acTime;
+      float fZPos = camZ + t * zSpeed;
+      float fSpeed = abs(zSpeed);
+
+      // Auto motion-blur -> particle trail length
+      float particleLength = autoBlur ? (blurFactor * (fSpeed + 0.001)) : manualTrail; // in Z units
+
+      // Base gradient color
+      vec3 vResult = mix(vec3(0.005, 0.0, 0.01), vec3(0.01, 0.005, 0.0), vRayDir.y * 0.5 + 0.5);
+
+      // Pass count (1..3 capped)
+      int passes = int(clamp(float(particleCount), 1.0, 3.0));
+      float fSeed = 0.0;
+      for(int i=0;i<3;i++){
+        if(i>=passes) break;
+        vResult += Starfield(vRayDir, fZPos, fSeed, particleSize, particleLength, brightness);
+        fSeed += 1.234;
+      }
+
+      vec3 col = sqrt(vResult);
+      float aOut = texture2DCv(inputImg.texture, acScreenNorm).a * alpha;
+      gl_FragColor = vec4(col, 1.0) * aOut;
+    }
+  ]]></shader>
+
+</effect>

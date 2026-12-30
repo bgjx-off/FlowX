@@ -1,0 +1,84 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<effect id="com.alightcreative.effects.advanced_turbulence_displace"
+        name="Advanced Turbulence Displace"
+        desc="Displaces the image using animated procedural turbulence."
+        category="distort"
+        thumb="thumb/turbulence.webp">
+
+    <params>
+        <texture id="inputImg" srcType="content" />
+        <spinner id="turbScale" default="2.0" min="0.1" max="10.0" label="Turbulence Scale" step="0.01" />
+        <spinner id="turbStrengthX" default="0.02" min="0.0" max="0.5" label="Displace X Strength" step="0.001" />
+        <spinner id="turbStrengthY" default="0.02" min="0.0" max="0.5" label="Displace Y Strength" step="0.001" />
+        <spinner id="turbComplexity" default="3.0" min="1.0" max="4.0" label="Noise Complexity" step="0.1" />
+        <spinner id="turbSpeed" default="0.2" min="-2.0" max="2.0" label="Turbulence Speed" step="0.01" />
+        <spinner id="turbRotation" default="0.0" min="0.0" max="360.0" label="Turbulence Rotation" step="0.1" />
+        <spinner id="turbContrast" default="1.0" min="0.0" max="3.0" label="Noise Contrast" step="0.01" />
+        <spinner id="turbBrightness" default="0.0" min="-1.0" max="1.0" label="Noise Brightness" step="0.01" />
+    </params>
+
+    <shader type="fragment" precision="medium"><![CDATA[
+        // Simplex-style noise (lightweight)
+        float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            float a = hash(i);
+            float b = hash(i + vec2(1.0, 0.0));
+            float c = hash(i + vec2(0.0, 1.0));
+            float d = hash(i + vec2(1.0, 1.0));
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+        }
+
+        float fbm(vec2 p, float complexity) {
+            float v = 0.0;
+            float amp = 0.5;
+            float freq = 1.0;
+            for (int i = 0; i < 4; i++) { // fixed 4 octaves
+                if (float(i) >= complexity) break;
+                v += amp * noise(p * freq);
+                freq *= 2.0;
+                amp *= 0.5;
+            }
+            return v;
+        }
+
+        void main() {
+            vec2 uv = acScreenNorm;
+
+            // Rotation for turbulence pattern
+            float rot = radians(turbRotation);
+            mat2 rotM = mat2(cos(rot), -sin(rot), sin(rot), cos(rot));
+
+            // Animate coordinates
+            vec2 p = (uv * turbScale);
+            p = rotM * p;
+            p += vec2(acTime * turbSpeed);
+
+            // Generate turbulence
+            float complexity = clamp(turbComplexity, 1.0, 4.0);
+            float nx = fbm(p, complexity);
+            float ny = fbm(p + 10.0, complexity); // offset for Y channel
+
+            // Adjust contrast/brightness
+            nx = (nx - 0.5) * turbContrast + 0.5 + turbBrightness;
+            ny = (ny - 0.5) * turbContrast + 0.5 + turbBrightness;
+
+            // Displace
+            vec2 displacedUV = uv + vec2(
+                (nx - 0.5) * turbStrengthX,
+                (ny - 0.5) * turbStrengthY
+            );
+
+            // Clamp to avoid crash
+            displacedUV = clamp(displacedUV, 0.0, 1.0);
+
+            // Sample image
+            vec4 col = texture2DCv(inputImg.texture, displacedUV);
+            gl_FragColor = col;
+        }
+    ]]></shader>
+</effect>

@@ -1,0 +1,69 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<effect id="custom.blood_splash_spheres"
+        name="Blood Splash Spheres"
+        desc="3D spheres overlay for blood splash or orb effects. Supports user color, animation, and blending."
+        category="3d"
+        thumb="thumb/SKEXNXX/bloodsplash.gif"
+        experimental="false">
+
+    <params>
+        <texture id="inputImg" srcType="content" optional="true" />
+        <spinner id="sphereCount" default="8" min="1" max="32" label="Sphere Count" step="1" />
+        <color id="sphereColor" default="#FF2020" label="Sphere Color" alpha="true" />
+        <spinner id="sphereSize" default="0.12" min="0.01" max="0.5" label="Sphere Size" step="0.01" />
+        <spinner id="spread" default="0.45" min="0.0" max="2.0" label="Spread" step="0.01" />
+        <spinner id="depth" default="0.5" min="0.0" max="2.0" label="Depth" step="0.01" />
+        <spinner id="gloss" default="0.7" min="0.0" max="1.0" label="Glossiness" step="0.01" />
+        <spinner id="anim" default="0.0" min="0.0" max="1.0" label="Animation Progress" step="0.01" />
+        <switch id="blendSource" default="false" label="Blend with Source Image" />
+    </params>
+
+    <shader type="fragment" precision="high"><![CDATA[
+        // Render multiple 3D spheres with lighting, animation, and blending
+        float rand(vec2 co) {
+            return fract(sin(dot(co.xy, vec2(12.9898,78.233))) * 43758.5453);
+        }
+        void main() {
+            vec2 uv = acScreenNorm;
+            vec4 outColor = vec4(0.0);
+            float maxAlpha = 0.0;
+            for (int i=0; i<32; ++i) {
+                if (i >= int(sphereCount)) break;
+                float fi = float(i);
+                // Random position and depth, animated
+                float angle = rand(vec2(fi, 1.23)) * 6.2831;
+                float radius = spread * (0.4 + rand(vec2(fi, 2.46)) * 0.6);
+                float z = depth * (rand(vec2(fi, 3.14)) - 0.5);
+                float animT = anim;
+                float explode = animT * (0.7 + rand(vec2(fi, 7.77)) * 0.8);
+                vec2 center = 0.5 + vec2(cos(angle), sin(angle)) * radius * (1.0 + explode);
+                // Parallax for depth
+                center += (uv - 0.5) * z * 0.2;
+                float size = sphereSize * (0.7 + rand(vec2(fi, 5.55)) * 0.6) * (1.0 - z*0.3);
+                // 3D sphere shading
+                vec2 rel = (uv - center) / size;
+                float d = length(rel);
+                if (d > 1.0) continue;
+                float dz = sqrt(1.0 - d*d);
+                // Lighting
+                vec3 n = normalize(vec3(rel, dz));
+                vec3 lightDir = normalize(vec3(-0.5, 0.7, 1.0));
+                float diff = max(dot(n, lightDir), 0.0);
+                float spec = pow(max(dot(reflect(-lightDir, n), vec3(0,0,1)), 0.0), 24.0 + gloss*80.0);
+                float ambient = 0.16;
+                vec3 base = mix(sphereColor.rgb, vec3(1.0), 0.05 + 0.3*gloss);
+                vec3 color = base * (ambient + diff * 0.85) + vec3(1.0)*spec*gloss;
+                float alpha = smoothstep(1.0, 0.8, d) * sphereColor.a;
+                outColor.rgb = mix(outColor.rgb, color, alpha);
+                maxAlpha = max(maxAlpha, alpha);
+            }
+            outColor.a = maxAlpha;
+            // Blend with source image if enabled (no inputImg.enabled in AfterMotion)
+            if (blendSource) {
+                vec4 src = texture2DCv(inputImg.texture, uv);
+                outColor = outColor + src*(1.0 - outColor.a);
+            }
+            gl_FragColor = outColor;
+        }
+    ]]></shader>
+</effect>

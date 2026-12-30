@@ -1,0 +1,70 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<effect id="com.alightcreative.effects.ripplelight"
+    name="bcc ripple"
+    category="distort"
+    thumb="thumb/bcc_ripple.gif"
+    overdraw="true"
+    tags="ripple,distort,water,light,warp"
+    experimental="false">
+
+  <params>
+    <texture id="inputImg" srcType="content" />
+
+    <!-- Ripple Controls -->
+    <spinner id="strength" default="0.02" min="0.0" max="0.2" label="Strength" step="0.001" />
+    <spinner id="frequency" default="20.0" min="1.0" max="100.0" label="Frequency" step="0.1" />
+    <spinner id="speed" default="1.0" min="0.0" max="10.0" label="Speed" step="0.01" />
+    <spinner id="radius" default="1.0" min="0.1" max="2.0" label="Radius Scale" step="0.01" />
+    <spinner id="decay" default="0.5" min="0.0" max="2.0" label="Ripple Decay" step="0.01" />
+
+    <!-- Center -->
+    <spinner id="centerX" default="0.5" min="0.0" max="1.0" label="Center X" step="0.01" />
+    <spinner id="centerY" default="0.5" min="0.0" max="1.0" label="Center Y" step="0.01" />
+
+    <!-- Lighting -->
+    <spinner id="lightIntensity" default="0.3" min="0.0" max="1.0" label="Light Intensity" step="0.01" />
+    <spinner id="lightSharpness" default="2.0" min="0.1" max="10.0" label="Light Sharpness" step="0.1" />
+
+    <!-- Blend -->
+    <spinner id="blend" default="1.0" min="0.0" max="1.0" label="Blend with Original" step="0.01" />
+  </params>
+
+  <shader type="fragment" precision="high"><![CDATA[
+    void main() {
+      vec2 uv = acLayerNorm;
+      vec2 center = vec2(centerX, centerY);
+
+      // Vector from center
+      vec2 diff = uv - center;
+      float dist = length(diff) * radius;
+
+      // Ripple wave (animated with time)
+      float ripple = sin(dist * frequency - acTime * speed);
+
+      // Decay (fade as distance increases)
+      ripple *= exp(-decay * dist);
+
+      // Offset in radial direction
+      vec2 displacedUV = uv + normalize(diff) * ripple * strength;
+
+      // Sample displaced image
+      vec4 displacedColor = texture2DCv(inputImg.texture, displacedUV);
+      vec4 originalColor  = texture2DCv(inputImg.texture, uv);
+
+      // --- Lighting calculation ---
+      // Derivative of ripple wave = acts like a "bump map"
+      float light = cos(dist * frequency - acTime * speed) * exp(-decay * dist);
+      light = pow(abs(light), lightSharpness) * lightIntensity;
+
+      // Add highlights and shadows
+      vec3 finalColor = displacedColor.rgb;
+      finalColor += light;       // highlights
+      finalColor -= light * 0.5; // shadows
+
+      // Blend with original
+      vec3 mixedColor = mix(originalColor.rgb, finalColor, blend);
+
+      gl_FragColor = vec4(mixedColor, displacedColor.a);
+    }
+  ]]></shader>
+</effect>

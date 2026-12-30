@@ -1,0 +1,75 @@
+name: Build APKs
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.flavor }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [compat32]  # 32-bit phones, Android 8+
+    env:
+      KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check project layout
+        run: |
+          ls -la
+          test -f settings.gradle.kts || { echo "::error::settings.gradle.kts is not in the repository root"; exit 1; }
+          test -f app/build.gradle.kts || { echo "::error::app/build.gradle.kts missing"; exit 1; }
+          test -f app/src/main/AndroidManifest.xml || { echo "::error::AndroidManifest.xml missing"; exit 1; }
+          ls app/src/main/java/app/motion/flowx app/src/main/assets/effects
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Prepare release keystore (only if secrets exist)
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "FLOWX_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "FLOWX_STORE_PASS=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "FLOWX_KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> "$GITHUB_ENV"
+          echo "FLOWX_KEY_PASS=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+
+      - name: Build ${{ matrix.flavor }} release APK
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+        run: gradle ":app:assemble${FLAVOR^}Release" --stacktrace --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flowx-${{ matrix.flavor }}
+          path: app/build/outputs/apk/${{ matrix.flavor }}/release/*.apk
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flowx-*
+          merge-multiple: true
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk

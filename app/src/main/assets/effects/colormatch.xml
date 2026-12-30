@@ -1,0 +1,129 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<effect id="com.alightcreative.effects.color_transfer_match"
+        name="Color Transfer (Steal CC)"
+        desc="Steal color palette/CC from a reference image and apply to current layer (official AM style)"
+        category="color"
+        tags="color,match,transfer,grading,palette"
+        thumb="thumb/stealcolor.gif">
+
+  <params>
+    <texture id="inputImg" srcType="content" />
+    <texture id="refImg" srcType="content" />
+    <texture id="refComp" srcType="comp" />
+
+    <section text="Controls" />
+    <switch id="useLayerBelow" default="true" label="Use Layer Below as Reference" />
+    <spinner id="strength" default="1.0" min="0.0" max="1.0" step="0.01" label="Strength" />
+    <spinner id="chromaStrength" default="1.0" min="0.0" max="1.0" step="0.01" label="Chroma Strength" />
+    <switch id="preserveLuma" default="false" label="Preserve Luma (chroma only)" />
+    <switch id="matchContrast" default="true" label="Match Contrast (min/max)" />
+    <switch id="halfSamples" default="false" label="Fast Sampling (reduced)" />
+
+    <section text="Output" />
+    <spinner id="alpha" default="1.0" min="0.0" max="1.0" step="0.01" label="Alpha" type="percent" />
+  </params>
+
+  <shader type="fragment" precision="high"><![CDATA[
+    // Color Transfer (Reinhard-like mean/std match in YUV) with min/max contrast match
+    // - AM official style: fixed loops, only builtins, no derivatives
+
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+    vec3 rgb2yuv(vec3 c){
+      float y = dot(c, LUMA);
+      float u = c.b - y;
+      float v = c.r - y;
+      return vec3(y,u,v);
+    }
+    vec3 yuv2rgb(vec3 yuv){
+      float y = yuv.x; float u = yuv.y; float v = yuv.z;
+      float r = v + y;
+      float b = u + y;
+      float g = (y - 0.2126*r - 0.0722*b) / max(0.7152, 1e-6);
+      return clamp(vec3(r,g,b), 0.0, 1.0);
+    }
+
+    void accumStats(vec3 c, inout vec3 sum, inout vec3 sum2, inout vec3 minv, inout vec3 maxv){
+      sum += c;
+      sum2 += c*c;
+      minv = min(minv, c);
+      maxv = max(maxv, c);
+    }
+
+    void main(){
+      vec2 uv = acScreenNorm;
+      vec4 src = texture2DCv(inputImg.texture, uv);
+      vec3 cSrc = src.rgb;
+
+      // Grid sampling over both source and reference to estimate stats
+      const int N = 8; // 8x8 = 64 taps
+      bool halfFlag = halfSamples; // simple skip pattern without bitwise ops
+
+      vec3 sumS = vec3(0.0), sum2S = vec3(0.0);
+      vec3 minS = vec3(1e9), maxS = vec3(-1e9);
+      vec3 sumR = vec3(0.0), sum2R = vec3(0.0);
+      vec3 minR = vec3(1e9), maxR = vec3(-1e9);
+      int count = 0;
+
+      for(int y=0;y<N;y++){
+        for(int x=0;x<N;x++){
+          // optional subsample skip (checkerboard) using mod on floats
+          if(halfFlag && mod(float(x + y), 2.0) > 0.5) continue;
+          vec2 p = (vec2(float(x)+0.5, float(y)+0.5) / float(N));
+          // stratified jitter using uv to reduce shimmer
+          vec2 jitter = (uv*0.001);
+          p = clamp(p + jitter, 0.0, 1.0);
+          vec3 s = texture2DCv(inputImg.texture, p).rgb;
+          vec3 r;
+          if(useLayerBelow){
+            r = texture2DCv(refComp.texture, p).rgb;
+          } else {
+            r = texture2DCv(refImg.texture,  p).rgb;
+          }
+          accumStats(rgb2yuv(s), sumS, sum2S, minS, maxS);
+          accumStats(rgb2yuv(r), sumR, sum2R, minR, maxR);
+          count++;
+        }
+      }
+
+      float fcount = float(count);
+      vec3 meanS = sumS / max(fcount, 1.0);
+      vec3 meanR = sumR / max(fcount, 1.0);
+      vec3 varS = max(sum2S / max(fcount,1.0) - meanS*meanS, vec3(0.0));
+      vec3 varR = max(sum2R / max(fcount,1.0) - meanR*meanR, vec3(0.0));
+      vec3 stdS = sqrt(varS + vec3(1e-6));
+      vec3 stdR = sqrt(varR + vec3(1e-6));
+
+      // Current pixel in YUV
+      vec3 yuvS = rgb2yuv(cSrc);
+      vec3 yuv = yuvS;
+
+      // Contrast match via min/max (on Y only)
+      if(matchContrast){
+        float yMinS = minS.x, yMaxS = maxS.x;
+        float yMinR = minR.x, yMaxR = maxR.x;
+        float yNorm = (yuv.x - yMinS) / max(yMaxS - yMinS, 1e-5);
+        float yMatched = mix(yMinR, yMaxR, clamp(yNorm, 0.0, 1.0));
+        yuv.x = mix(yuv.x, yMatched, 0.7); // partial blend to avoid clipping
+      }
+
+      // Mean/std transfer
+      vec3 z = (yuv - meanS) / stdS;
+      vec3 yuvT = z * stdR + meanR;
+
+      // Luma/chroma split
+      if(preserveLuma){
+        yuvT.x = yuvS.x; // keep original luma
+      }
+      // Chroma strength
+      yuvT.yz = mix(yuvS.yz, yuvT.yz, chromaStrength);
+
+      vec3 cMatch = yuv2rgb(yuvT);
+      vec3 outRGB = mix(cSrc, cMatch, strength);
+
+      float aOut = src.a * alpha;
+      gl_FragColor = vec4(outRGB, 1.0) * aOut;
+    }
+  ]]></shader>
+
+</effect>

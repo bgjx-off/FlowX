@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<effect
+  id="com.alightcreative.effects.wipecircle"
+  name="Wipe Circle"
+  desc="Circular wipe mask with feather"
+  category="other"
+  tags="wipe,circle,reveal,transition,mask"
+  thumb="thumb/wipecircle.gif"
+  experimental="false">
+
+  <params>
+    <texture id="inputImg" srcType="content" />
+    <spinner id="size" default="0.3" min="0.0" max="2.0" step="0.01" label="Circle Size" />
+    <spinner id="feather" default="0.05" min="0.0" max="0.5" step="0.01" label="Feather" />
+    <spinner id="centerX" default="0.5" min="0.0" max="1.0" step="0.01" label="Center X" />
+    <spinner id="centerY" default="0.5" min="0.0" max="1.0" step="0.01" label="Center Y" />
+    <switch id="invert" default="false" label="Invert Mask" />
+  </params>
+
+  <passes>
+    <pass />
+  </passes>
+
+  <shader type="fragment" precision="high"><![CDATA[
+    void main() {
+      vec2 uv = acScreenNorm;
+
+      // Distance from custom center
+      vec2 center = vec2(centerX, centerY);
+      float dist = distance(uv, center);
+
+      // Circle edge with feather blend
+      float edge = smoothstep(size, size - feather, dist);
+
+      if (invert) edge = 1.0 - edge;
+
+      // Sample image and apply alpha mask
+      vec4 tex = texture2DCv(inputImg.texture, uv);
+      gl_FragColor = vec4(tex.rgb * edge, tex.a * edge);
+    }
+  ]]></shader>
+</effect>

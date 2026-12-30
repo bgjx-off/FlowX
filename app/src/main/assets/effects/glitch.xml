@@ -1,0 +1,117 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<effect
+    id="com.alightcreative.effects.glitch"
+    name="Digital Glitch"
+    desc="Dynamic digital glitch effect with RGB shift"
+    category="distortion"
+    thumb="thumb/digital.png"
+    tags="glitch,digital,distortion">
+
+    <params>
+        <!-- Glitch Basics -->
+        <section text="GLITCH BASICS"/>
+        <spinner id="INTENSITY" label="Intensity" default="0.5" min="0.0" max="1.0" step="0.01" type="float"/>
+        <spinner id="FREQUENCY" label="Frequency" default="0.2" min="0.1" max="5.0" step="0.1" type="float"/>
+        <spinner id="BLOCK_SIZE" label="Block Size" default="8.0" min="1.0" max="32.0" step="1.0" type="float"/>
+        
+        <!-- RGB Shift -->
+        <section text="RGB SHIFT"/>
+        <spinner id="RGB_SHIFT_X" label="Horizontal Shift" default="0.01" min="0.0" max="0.05" step="0.001" type="float"/>
+        <spinner id="RGB_SHIFT_Y" label="Vertical Shift" default="0.001" min="0.0" max="0.05" step="0.001" type="float"/>
+        <spinner id="SHIFT_FREQ" label="Shift Frequency" default="1.0" min="0.1" max="5.0" step="0.1" type="float"/>
+        
+        <!-- Noise and Distortion -->
+        <section text="DISTORTION"/>
+        <spinner id="NOISE_AMOUNT" label="Noise" default="0.2" min="0.0" max="1.0" step="0.01" type="percent"/>
+        <spinner id="SCANLINES" label="Scanlines" default="0.3" min="0.0" max="1.0" step="0.01" type="percent"/>
+        <spinner id="WAVE_DISTORT" label="Wave Distortion" default="0.1" min="0.0" max="0.5" step="0.01" type="float"/>
+        
+        <!-- Animation -->
+        <section text="ANIMATION"/>
+        <spinner id="SPEED" label="Speed" default="1.0" min="0.0" max="5.0" step="0.1" type="float"/>
+        <spinner id="JUMP_CHANCE" label="Jump Chance" default="0.03" min="0.0" max="0.2" step="0.01" type="float"/>
+        <spinner id="JUMP_SIZE" label="Jump Size" default="0.1" min="0.0" max="0.5" step="0.01" type="float"/>
+
+        <texture id="inputImg" srcType="content"/>
+    </params>
+
+    <shader type="fragment" precision="high"><![CDATA[
+    // Random function
+    float random(vec2 st) {
+        return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
+    }
+
+    // 2D Noise
+    float noise(vec2 st) {
+        vec2 i = floor(st);
+        vec2 f = fract(st);
+        
+        // Four corners
+        float a = random(i);
+        float b = random(i + vec2(1.0, 0.0));
+        float c = random(i + vec2(0.0, 1.0));
+        float d = random(i + vec2(1.0, 1.0));
+
+        // Smooth interpolation
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+    }
+
+    void main() {
+        float time = acTime * SPEED;
+        vec2 uv = acScreenNorm;
+        vec2 blockSize = vec2(BLOCK_SIZE) / acScreenSize;
+        vec2 blockUV = floor(uv / blockSize) * blockSize;
+        
+        // Create jump discontinuities
+        float jumpValue = step(JUMP_CHANCE, random(vec2(floor(time * 10.0), floor(time * 10.0))));
+        float jumpDir = sign(random(vec2(time)) - 0.5);
+        jumpValue *= jumpDir * JUMP_SIZE;
+        
+        // Create time-varying blocks
+        float timeBlock = floor(time * FREQUENCY);
+        float blockOffset = random(vec2(blockUV.y, timeBlock)) * INTENSITY;
+        blockOffset *= step(0.8, random(vec2(blockUV.x, timeBlock)));
+        
+        // Apply block offset
+        vec2 offsetUV = uv;
+        offsetUV.x += blockOffset + jumpValue;
+        
+        // RGB shift
+        float rgbShiftX = sin(time * SHIFT_FREQ) * RGB_SHIFT_X;
+        float rgbShiftY = cos(time * SHIFT_FREQ * 0.7) * RGB_SHIFT_Y;
+        vec2 rUV = uv + vec2(rgbShiftX, rgbShiftY);
+        vec2 gUV = uv;
+        vec2 bUV = uv - vec2(rgbShiftX, rgbShiftY);
+        
+        // Wave distortion
+        float wave = sin(uv.y * 20.0 + time) * WAVE_DISTORT;
+        rUV.x += wave;
+        bUV.x -= wave;
+        
+        // Sample the texture with different offsets for RGB channels
+        float r = texture2DCv(inputImg.texture, rUV).r;
+        float g = texture2DCv(inputImg.texture, gUV).g;
+        float b = texture2DCv(inputImg.texture, bUV).b;
+        float a = texture2DCv(inputImg.texture, uv).a;
+        
+        // Create a noise effect
+        float noiseValue = noise(uv * 100.0 + time * 10.0) * NOISE_AMOUNT;
+        
+        // Add scanlines
+        float scanline = sin(uv.y * acScreenSize.y * 0.5) * SCANLINES;
+        
+        // Combine effects
+        vec3 color = vec3(r, g, b);
+        color = mix(color, vec3(noiseValue), NOISE_AMOUNT);
+        color *= 1.0 - scanline;
+        
+        // Random color blocks
+        if (random(blockUV + timeBlock) < 0.03 * INTENSITY) {
+            color = vec3(random(blockUV), random(blockUV + 1.0), random(blockUV + 2.0));
+        }
+        
+        gl_FragColor = vec4(color, a);
+    }
+    ]]></shader>
+</effect>
